@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0c0f13" id="meta-theme-color" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>SPANels — Live Energy View</title>
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem('spanels-ro-theme');
+        if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
+        var isLight = t === 'light' || (!t && window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches);
+        var m = document.getElementById('meta-theme-color');
+        if (m) m.setAttribute('content', isLight ? '#f4f4f1' : '#0c0f13');
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- Invite Gate (shown when no valid invite token is stored) -->
+  <div class="gate-screen" id="gate-screen" hidden>
+    <div class="gate-card">
+      <div class="gate-brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none">
+            <path d="M13.5 2L5 13.5h6.5L10.5 22 19 10.5h-6.5L13.5 2z" fill="currentColor" />
+          </svg>
+        </div>
+        <div>
+          <h1>SPANels</h1>
+          <div class="gate-sub">Read-Only Live Energy View</div>
+        </div>
+      </div>
+      <p class="gate-msg" id="gate-msg">
+        This dashboard is private. Open your personal invite link or paste it below to view live home energy usage.
+      </p>
+      <div class="gate-error" id="gate-error" hidden></div>
+      <form id="gate-form" class="gate-form">
+        <input
+          type="text"
+          id="gate-input"
+          class="gate-input"
+          placeholder="Paste invite link or code…"
+          autocomplete="off"
+          spellcheck="false"
+        />
+        <button type="submit" class="btn-primary">Open Dashboard</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Main Read-Only App Shell -->
+  <div class="app-shell" id="app-shell" hidden>
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
+            <path d="M13.5 2L5 13.5h6.5L10.5 22 19 10.5h-6.5L13.5 2z" fill="currentColor" />
+          </svg>
+        </div>
+        <div class="brand-text">
+          <div class="brand-row">
+            <h1 class="brand-title">SPANels</h1>
+            <span class="ro-pill" id="viewer-pill">VIEW ONLY</span>
+          </div>
+          <div class="brand-sub" id="connection-subtitle">Connecting…</div>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <button type="button" class="icon-btn" id="btn-theme-toggle" title="Toggle light / dark mode" aria-label="Toggle theme">
+          <svg class="icon-sun" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <circle cx="12" cy="12" r="4"/>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>
+          </svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+          </svg>
+        </button>
+        <div class="status-badge" id="grid-status-badge">
+          <span class="status-led"></span>
+          <span id="grid-status-text">UTILITY</span>
+        </div>
+        <button type="button" class="icon-btn" id="btn-sign-out" title="Sign out of invite" aria-label="Sign out">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
+            <polyline points="16 17 21 12 16 7"/>
+            <line x1="21" y1="12" x2="9" y2="12"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="ws-banner" id="ws-banner" hidden role="alert">Reconnecting to live stream…</div>
+
+    <main class="main-content">
+      <!-- TAB 1: OVERVIEW -->
+      <section class="tab-panel active" data-tab="overview">
+        <div id="alerts-slot"></div>
+        <div id="generator-slot"></div>
+
+        <section class="card">
+          <div class="hero-header">
+            <div>
+              <div class="eyebrow">UNIFIED HOME LOAD</div>
+              <div class="hero-metric" id="metric-home-load">0.00 <span class="unit">kW</span></div>
+              <div class="hero-trend-row" id="hero-trend-row"></div>
+            </div>
+            <div class="panel-pills" id="panel-status-pills"></div>
+          </div>
+          <div class="flow-grid" id="flow-grid"></div>
+        </section>
+
+        <section class="card">
+          <div class="section-head">
+            <h2>What’s Using Power</h2>
+            <button type="button" class="text-link" id="btn-see-all-circuits">All circuits →</button>
+          </div>
+          <div id="capacity-bar-slot"></div>
+          <div class="breakdown-grid" id="breakdown-grid"></div>
+        </section>
+
+        <section class="card">
+          <div class="section-head">
+            <div>
+              <h2>History</h2>
+              <span class="section-hint">Touch or drag chart to inspect</span>
+            </div>
+            <div class="segmented" id="history-range">
+              <button type="button" class="seg-btn active" data-hours="1">1h</button>
+              <button type="button" class="seg-btn" data-hours="6">6h</button>
+              <button type="button" class="seg-btn" data-hours="24">24h</button>
+            </div>
+          </div>
+          <div class="stats-bar" id="history-stats-bar"></div>
+          <div class="chart-wrap" id="history-chart-wrap">
+            <div class="scrub-pill" id="chart-scrub-pill" hidden></div>
+            <svg id="history-chart" aria-label="Power history chart"></svg>
+          </div>
+          <div class="scrub-top-box" id="history-scrub-top" hidden></div>
+          <div class="chart-legend">
+            <span><i class="swatch" style="background:var(--text-1)"></i>Total</span>
+            <span><i class="swatch" style="background:var(--sky)"></i>EVs</span>
+            <span><i class="swatch" style="background:var(--violet)"></i>Mean</span>
+          </div>
+        </section>
+
+        <section class="card" id="events-card" hidden>
+          <div class="section-head">
+            <h2>Recent Activity</h2>
+          </div>
+          <div id="event-log" class="event-log"></div>
+        </section>
+      </section>
+
+      <!-- TAB 2: CIRCUITS (READ-ONLY) -->
+      <section class="tab-panel" data-tab="circuits">
+        <div class="sticky-controls">
+          <div class="search-row">
+            <input type="search" id="circuit-search" class="search-input" placeholder="Search circuits…" autocomplete="off" />
+            <select id="circuit-sort" class="sort-select" aria-label="Sort circuits">
+              <option value="power">Sort: Power (W)</option>
+              <option value="slot">Sort: Panel &amp; Slot</option>
+              <option value="name">Sort: Name</option>
+              <option value="priority">Sort: Priority</option>
+            </select>
+          </div>
+          <div class="filter-bar" id="circuit-filters">
+            <button type="button" class="filter-chip active" data-filter="all">All</button>
+            <button type="button" class="filter-chip" data-filter="panel1">Panel 1</button>
+            <button type="button" class="filter-chip" data-filter="panel2">Panel 2</button>
+            <button type="button" class="filter-chip" data-filter="active">Active</button>
+            <button type="button" class="filter-chip" data-filter="ev">EVs</button>
+            <button type="button" class="filter-chip" data-filter="off">Off</button>
+          </div>
+        </div>
+        <div class="circuits-summary" id="circuits-summary"></div>
+        <div class="card list-card" id="circuits-list"></div>
+      </section>
+
+      <!-- TAB 3: EV CHARGING (READ-ONLY) -->
+      <section class="tab-panel" data-tab="evs">
+        <section class="card">
+          <div class="eyebrow">COMBINED EV CHARGING</div>
+          <div class="hero-metric" id="ev-total-metric">0.00 <span class="unit">kW</span></div>
+          <div class="ev-share-sub" id="ev-share-sub">0% of total home load</div>
+        </section>
+        <div class="ev-cards-grid" id="ev-cards-grid"></div>
+      </section>
+
+      <!-- TAB 4: TRENDS -->
+      <section class="tab-panel" data-tab="trends">
+        <div class="trends-head-bar">
+          <div class="segmented" id="trends-range">
+            <button type="button" class="seg-btn" data-thours="1">1h</button>
+            <button type="button" class="seg-btn" data-thours="6">6h</button>
+            <button type="button" class="seg-btn active" data-thours="24">24h</button>
+            <button type="button" class="seg-btn" data-thours="168">7d</button>
+            <button type="button" class="seg-btn" data-thours="720">30d</button>
+            <button type="button" class="seg-btn" data-thours="8760">1y</button>
+          </div>
+          <button type="button" class="btn-secondary" id="btn-trends-refresh">Refresh</button>
+        </div>
+
+        <section class="card">
+          <div class="section-head">
+            <div>
+              <h2>Line Voltage &amp; Sag</h2>
+              <span class="section-hint">Per-leg voltage across panels</span>
+            </div>
+            <span class="pill-badge" id="trends-live-volts">—</span>
+          </div>
+          <div class="stats-bar" id="trends-voltage-stats"></div>
+          <div class="chart-wrap"><svg id="trends-voltage-chart"></svg></div>
+          <div class="chart-legend">
+            <span><i class="swatch" style="background:var(--teal)"></i>Outside L1</span>
+            <span><i class="swatch" style="background:var(--amber)"></i>Outside L2</span>
+            <span><i class="swatch" style="background:var(--violet)"></i>Garage Avg</span>
+            <span><i class="swatch" style="background:var(--coral)"></i>114V Min</span>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="section-head">
+            <div>
+              <h2>Load by Panel &amp; EVs</h2>
+              <span class="section-hint">Panel split and EV charging over time</span>
+            </div>
+          </div>
+          <div class="chart-wrap"><svg id="trends-panels-chart"></svg></div>
+          <div class="chart-legend">
+            <span><i class="swatch" style="background:var(--teal)"></i>Outside</span>
+            <span><i class="swatch" style="background:var(--violet)"></i>Garage</span>
+            <span><i class="swatch" style="background:var(--sky)"></i>EV Charging</span>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="section-head">
+            <div>
+              <h2>Phase Balance (Leg A / Leg B)</h2>
+              <span class="section-hint">Upstream main lug amps vs. 160A continuous limit</span>
+            </div>
+            <span class="pill-badge" id="trends-peak-amps">—</span>
+          </div>
+          <div class="chart-wrap"><svg id="trends-amps-chart"></svg></div>
+          <div class="chart-legend">
+            <span><i class="swatch" style="background:var(--teal)"></i>Leg A</span>
+            <span><i class="swatch" style="background:var(--amber)"></i>Leg B</span>
+            <span><i class="swatch" style="background:var(--coral)"></i>160A Limit</span>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="section-head">
+            <div>
+              <h2 id="trends-energy-title">Hourly Energy</h2>
+              <span class="section-hint" id="trends-energy-sub">Estimated kWh per hour</span>
+            </div>
+            <span class="pill-badge" id="trends-total-kwh">—</span>
+          </div>
+          <div class="chart-wrap"><svg id="trends-kwh-chart"></svg></div>
+        </section>
+      </section>
+    </main>
+
+    <nav class="bottom-nav" aria-label="Navigation">
+      <button type="button" class="nav-btn active" data-nav="overview">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1v-9.5z"/></svg>
+        <span>Overview</span>
+      </button>
+      <button type="button" class="nav-btn" data-nav="circuits">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h3M13 8h3M8 12h3M13 12h3M8 16h3M13 16h3"/></svg>
+        <span>Circuits</span>
+      </button>
+      <button type="button" class="nav-btn" data-nav="evs">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg>
+        <span>EVs</span>
+      </button>
+      <button type="button" class="nav-btn" data-nav="trends">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M3 19h18M5 15l4-5 4 3 6-8"/></svg>
+        <span>Trends</span>
+      </button>
+    </nav>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
