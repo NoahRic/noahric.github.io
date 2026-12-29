@@ -18,7 +18,7 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="./styles.css?v=3" />
+  <link rel="stylesheet" href="./styles.css?v=4" />
 </head>
 <body>
   <!-- Invite Gate (shown when no valid invite token is stored) -->
@@ -134,6 +134,8 @@
               <button type="button" class="seg-btn active" data-hours="1">1h</button>
               <button type="button" class="seg-btn" data-hours="6">6h</button>
               <button type="button" class="seg-btn" data-hours="24">24h</button>
+              <button type="button" class="seg-btn" data-hours="168">7d</button>
+              <button type="button" class="seg-btn" data-hours="720">30d</button>
             </div>
           </div>
           <div class="stats-bar" id="history-stats-bar"></div>
@@ -288,6 +290,6 @@
     </nav>
   </div>
 
-  <script type="module" src="./app.js?v=3"></script>
+  <script type="module" src="./app.js?v=4"></script>
 </body>
 </html>

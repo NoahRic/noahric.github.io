@@ -95,9 +95,27 @@ function panelBadge(panel, idx) {
   return s || (idx === 1 ? 'P2' : 'P1');
 }
 
-function fmtShortTime(ts, isLast = false) {
+function fmtRangeLabel(hours) {
+  if (hours >= 8760) return '1y';
+  if (hours >= 720) return '30d';
+  if (hours >= 168) return '7d';
+  return `${hours}h`;
+}
+
+function fmtShortTime(ts, isLast = false, hours = 24) {
+  if (isLast && Math.abs(Date.now() - ts) < 180_000) return 'Now';
   const d = new Date(ts);
-  if (isLast) return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  if (hours > 24) {
+    return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+  }
+  return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+
+function fmtScrubTime(ts, hours = 24) {
+  const d = new Date(ts);
+  if (hours > 24) {
+    return d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' ' + d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  }
   return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
 
@@ -118,7 +136,7 @@ function computeStats(pts) {
   let wh = 0;
   for (let i = 1; i < pts.length; i++) {
     const dtH = (pts[i].ts - pts[i - 1].ts) / 3_600_000;
-    if (dtH > 0 && dtH < 0.5) wh += ((vals[i] + vals[i - 1]) / 2) * dtH;
+    if (dtH > 0 && dtH < 12) wh += ((vals[i] + vals[i - 1]) / 2) * dtH;
   }
   const latestTs = pts[pts.length - 1].ts;
   const recent5 = pts.filter((p) => p.ts >= latestTs - 5 * 60_000).map((p) => Math.max(0, Number(p.homeW) || 0));
@@ -263,8 +281,9 @@ async function startWithCreds(creds) {
 
 async function loadHistory(hours) {
   appState.historyHours = hours;
+  appState.scrubIndex = null;
   try {
-    const res = await roFetch(`/api/readonly/history?hours=${hours}`);
+    const res = await roFetch(`/api/readonly/history?hours=${hours}&maxPoints=240`);
     appState.historyPoints = res.points || [];
     renderHistoryChart();
   } catch {}
@@ -475,7 +494,7 @@ function renderHistoryChart() {
   const statsEl = document.getElementById('history-stats-bar');
   if (stats) {
     statsEl.innerHTML = `
-      <div class="stat-chip"><span class="stat-k">Mean (${appState.historyHours}h)</span><span class="stat-v">${fmtKw(stats.meanW)}</span></div>
+      <div class="stat-chip"><span class="stat-k">Mean (${fmtRangeLabel(appState.historyHours)})</span><span class="stat-v">${fmtKw(stats.meanW)}</span></div>
       <div class="stat-chip"><span class="stat-k">Median</span><span class="stat-v">${fmtKw(stats.medianW)}</span></div>
       <div class="stat-chip"><span class="stat-k">p99</span><span class="stat-v">${fmtKw(stats.p99W)}</span></div>
       <div class="stat-chip"><span class="stat-k">Max</span><span class="stat-v">${fmtKw(stats.maxW)}</span></div>
@@ -549,7 +568,7 @@ function renderHistoryChart() {
 
   for (let i = 0; i < 4; i++) {
     const ts = minTs + (i / 3) * spanTs;
-    html += `<text x="${xOf(ts).toFixed(1)}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : i === 3 ? 'end' : 'middle'}" fill="${cLabel}" font-size="10.5">${fmtShortTime(ts, i === 3)}</text>`;
+    html += `<text x="${xOf(ts).toFixed(1)}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : i === 3 ? 'end' : 'middle'}" fill="${cLabel}" font-size="10.5">${fmtShortTime(ts, i === 3, appState.historyHours)}</text>`;
   }
 
   const pillEl = document.getElementById('chart-scrub-pill');
@@ -558,13 +577,14 @@ function renderHistoryChart() {
     const sp = pts[appState.scrubIndex];
     const sx = xOf(sp.ts).toFixed(1);
     const sy = yOf((sp.homeW || 0) / 1000).toFixed(1);
+    const scrubLbl = fmtScrubTime(sp.ts, appState.historyHours);
     html += `<line x1="${sx}" y1="${padT}" x2="${sx}" y2="${padT + plotH}" stroke="${cText}" stroke-opacity="0.45" stroke-width="1.2"/>`;
     html += `<circle cx="${sx}" cy="${sy}" r="4" fill="${cText}"/>`;
-    pillEl.textContent = `${fmtShortTime(sp.ts)} · ${fmtKw(sp.homeW)} (EV ${fmtCompactKw(sp.evW || 0)})`;
+    pillEl.textContent = `${scrubLbl} · ${fmtKw(sp.homeW)} (EV ${fmtCompactKw(sp.evW || 0)})`;
     pillEl.hidden = false;
     if (Array.isArray(sp.top) && sp.top.length > 0) {
       topBox.innerHTML =
-        `<div class="scrub-top-head"><span>Top loads at ${fmtShortTime(sp.ts)}</span><button type="button" class="scrub-clear-btn" data-scrub-clear aria-label="Clear selection">✕</button></div>` +
+        `<div class="scrub-top-head"><span>Top loads at ${scrubLbl}</span><button type="button" class="scrub-clear-btn" data-scrub-clear aria-label="Clear selection">✕</button></div>` +
         `<div class="scrub-top-grid">` +
         sp.top.map((t) => `<div class="scrub-top-row"><span class="scrub-top-name">${escapeHtml(t[0])}</span><strong class="tabular">${fmtCompactKw(t[1])}</strong></div>`).join('') +
         `</div>`;
@@ -797,7 +817,7 @@ function renderMultiLineSvg(svgId, pts, seriesList, opts = {}) {
   }
   for (let i = 0; i < 4; i++) {
     const ts = minTs + (i / 3) * spanTs;
-    html += `<text x="${xOf(ts).toFixed(1)}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : i === 3 ? 'end' : 'middle'}" fill="${cLabel}" font-size="10.5">${fmtShortTime(ts, i === 3)}</text>`;
+    html += `<text x="${xOf(ts).toFixed(1)}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : i === 3 ? 'end' : 'middle'}" fill="${cLabel}" font-size="10.5">${fmtShortTime(ts, i === 3, appState.trendsHours)}</text>`;
   }
   svg.innerHTML = html;
 }
@@ -879,8 +899,8 @@ function renderTrends() {
       const h = Math.max(2, ((b.kwh || 0) / maxK) * plotH);
       html += `<rect x="${x.toFixed(1)}" y="${(padT + plotH - h).toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" rx="3" fill="${cTeal}" opacity="0.88"/>`;
     });
-    html += `<text x="${padL}" y="${H - 6}" text-anchor="start" fill="${cLabel}" font-size="10.5">${fmtShortTime(buckets[0].hourTs)}</text>`;
-    html += `<text x="${W - padR}" y="${H - 6}" text-anchor="end" fill="${cLabel}" font-size="10.5">${fmtShortTime(buckets[buckets.length - 1].hourTs, true)}</text>`;
+    html += `<text x="${padL}" y="${H - 6}" text-anchor="start" fill="${cLabel}" font-size="10.5">${fmtShortTime(buckets[0].hourTs, false, appState.trendsHours)}</text>`;
+    html += `<text x="${W - padR}" y="${H - 6}" text-anchor="end" fill="${cLabel}" font-size="10.5">${fmtShortTime(buckets[buckets.length - 1].hourTs, true, appState.trendsHours)}</text>`;
     kwhSvg.innerHTML = html;
   }
 }
