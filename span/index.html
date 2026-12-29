@@ -18,7 +18,7 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="./styles.css?v=2" />
+  <link rel="stylesheet" href="./styles.css?v=3" />
 </head>
 <body>
   <!-- Invite Gate (shown when no valid invite token is stored) -->
@@ -137,11 +137,11 @@
             </div>
           </div>
           <div class="stats-bar" id="history-stats-bar"></div>
+          <div class="scrub-top-box" id="history-scrub-top" hidden></div>
           <div class="chart-wrap" id="history-chart-wrap">
             <div class="scrub-pill" id="chart-scrub-pill" hidden></div>
             <svg id="history-chart" aria-label="Power history chart"></svg>
           </div>
-          <div class="scrub-top-box" id="history-scrub-top" hidden></div>
           <div class="chart-legend">
             <span><i class="swatch" style="background:var(--text-1)"></i>Total</span>
             <span><i class="swatch" style="background:var(--sky)"></i>EVs</span>
@@ -288,6 +288,6 @@
     </nav>
   </div>
 
-  <script type="module" src="./app.js"></script>
+  <script type="module" src="./app.js?v=3"></script>
 </body>
 </html>

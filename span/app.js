@@ -563,9 +563,16 @@ function renderHistoryChart() {
     pillEl.textContent = `${fmtShortTime(sp.ts)} · ${fmtKw(sp.homeW)} (EV ${fmtCompactKw(sp.evW || 0)})`;
     pillEl.hidden = false;
     if (Array.isArray(sp.top) && sp.top.length > 0) {
-      topBox.innerHTML = `<div style="font-weight:600;margin-bottom:5px;">Top loads at ${fmtShortTime(sp.ts)}</div>` +
-        sp.top.map((t) => `<div style="display:flex;justify-content:space-between;padding:2px 0;"><span>${escapeHtml(t[0])}</span><strong class="tabular">${fmtCompactKw(t[1])}</strong></div>`).join('');
+      topBox.innerHTML =
+        `<div class="scrub-top-head"><span>Top loads at ${fmtShortTime(sp.ts)}</span><button type="button" class="scrub-clear-btn" data-scrub-clear aria-label="Clear selection">✕</button></div>` +
+        `<div class="scrub-top-grid">` +
+        sp.top.map((t) => `<div class="scrub-top-row"><span class="scrub-top-name">${escapeHtml(t[0])}</span><strong class="tabular">${fmtCompactKw(t[1])}</strong></div>`).join('') +
+        `</div>`;
       topBox.hidden = false;
+      topBox.querySelector('[data-scrub-clear]')?.addEventListener('click', () => {
+        appState.scrubIndex = null;
+        renderHistoryChart();
+      });
     } else {
       topBox.hidden = true;
     }
@@ -981,8 +988,9 @@ function initEvents() {
   };
   wrap.addEventListener('pointerdown', scrub);
   wrap.addEventListener('pointermove', (ev) => { if (ev.pointerType === 'mouse' || ev.buttons > 0) scrub(ev); });
-  wrap.addEventListener('pointerleave', clearScrub);
-  wrap.addEventListener('pointercancel', clearScrub);
+  wrap.addEventListener('pointerleave', (ev) => {
+    if (ev.pointerType === 'mouse') clearScrub();
+  });
 }
 
 initEvents();
