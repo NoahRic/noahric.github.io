@@ -12,6 +12,7 @@ const appState = {
   circuitSort: 'power',
   circuitSearch: '',
   frozenCircuitOrder: [],
+  openCircuit: null, // { panelId, circuitId, hours, data }
   trendsHours: 24,
   trendsData: null,
   ws: null,
@@ -693,7 +694,7 @@ function renderCircuits(d) {
       const pct = curW > 0 ? Math.min(100, Math.max(2, Math.round((curW / maxW) * 100))) : 0;
       const peakPct = peakW >= 25 ? Math.min(100, Math.max(3, Math.round((peakW / maxW) * 100))) : 0;
       return `
-        <div class="circuit-row${isOn ? '' : ' is-off'}">
+        <div class="circuit-row${isOn ? '' : ' is-off'}" data-panel-id="${escapeHtml(c.panelId)}" data-circuit-id="${escapeHtml(c.id)}">
           <div class="circuit-main">
             <div class="circuit-title-line">
               <span class="circuit-name">${escapeHtml(cleanName(c.name))}</span>
@@ -722,6 +723,108 @@ function renderCircuits(d) {
       `;
     })
     .join('');
+
+  el.querySelectorAll('.circuit-row[data-circuit-id]').forEach((row) => {
+    row.addEventListener('click', () => {
+      openRoCircuitModal(row.dataset.panelId, row.dataset.circuitId);
+    });
+  });
+
+  if (appState.openCircuit && !document.getElementById('ro-circuit-modal').hidden) {
+    const oc = d.circuits.find((x) => x.panelId === appState.openCircuit.panelId && x.id === appState.openCircuit.circuitId);
+    if (oc) renderRoCircuitMetrics(oc);
+  }
+}
+
+function renderRoCircuitMetrics(c) {
+  const peak1hW = Math.max(c.powerW || 0, c.peak1hW || 0);
+  const el = document.getElementById('ro-modal-metrics');
+  if (!el) return;
+  el.innerHTML = `
+    <div class="ev-stat-box"><div class="flow-label">Live Power</div><div class="flow-val" style="font-size:15px;">${fmtKw(c.powerW)}</div></div>
+    <div class="ev-stat-box"><div class="flow-label">1h Max</div><div class="flow-val" style="font-size:15px;">${fmtKw(peak1hW)}</div></div>
+    <div class="ev-stat-box"><div class="flow-label">Current</div><div class="flow-val" style="font-size:15px;">${c.currentA != null ? `${Number(c.currentA).toFixed(1)} A` : '—'}</div></div>
+  `;
+}
+
+async function openRoCircuitModal(panelId, circuitId) {
+  const d = appState.data;
+  const c = d?.circuits?.find((x) => x.panelId === panelId && x.id === circuitId);
+  if (!c) return;
+  const pIdx = d.panels.findIndex((p) => p.id === panelId);
+  const hours = appState.openCircuit?.panelId === panelId && appState.openCircuit?.circuitId === circuitId ? appState.openCircuit.hours : 1;
+  appState.openCircuit = { panelId, circuitId, hours, data: null };
+  document.getElementById('ro-modal-title').textContent = cleanName(c.name);
+  document.getElementById('ro-modal-sub').textContent = `${panelBadge(d.panels[pIdx], pIdx)} · Slot #${c.slotLabel || '—'}${c.breakerRatingA ? ` · ${c.breakerRatingA}A` : ''} · ${fmtPriority(c.priority)}`;
+  renderRoCircuitMetrics(c);
+  document.querySelectorAll('#ro-circuit-range .seg-btn').forEach((b) => b.classList.toggle('active', Number(b.dataset.chours) === hours));
+  document.getElementById('ro-circuit-modal').hidden = false;
+  await loadRoCircuitHistory(panelId, circuitId, hours);
+}
+
+async function loadRoCircuitHistory(panelId, circuitId, hours) {
+  const svg = document.getElementById('ro-circuit-chart');
+  const statsEl = document.getElementById('ro-circuit-stats');
+  if (appState.openCircuit) appState.openCircuit.hours = hours;
+  const cs = getComputedStyle(document.documentElement);
+  const cLabel = cs.getPropertyValue('--text-3').trim();
+  const cGrid = cs.getPropertyValue('--chart-grid').trim();
+  const c = appState.data?.circuits?.find((x) => x.panelId === panelId && x.id === circuitId);
+  const cAccent = c?.isEvCharger ? cs.getPropertyValue('--sky').trim() : cs.getPropertyValue('--amber').trim();
+
+  const W = Math.max(260, Math.round(svg.parentElement?.clientWidth || 340));
+  const H = 165;
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  svg.innerHTML = `<text x="${W / 2}" y="${H / 2}" text-anchor="middle" fill="${cLabel}" font-size="12">Loading history…</text>`;
+
+  try {
+    const res = await roFetch(`/api/readonly/circuits/${encodeURIComponent(panelId)}/${encodeURIComponent(circuitId)}/history?hours=${hours}&maxPoints=200`);
+    if (!appState.openCircuit || appState.openCircuit.panelId !== panelId || appState.openCircuit.circuitId !== circuitId || appState.openCircuit.hours !== hours) return;
+    const pts = res.points || [];
+    const st = res.stats;
+    if (st && st.count > 0) {
+      const kwh = st.spanHours >= 0.05 ? `${st.estKwh.toFixed(st.estKwh >= 10 ? 1 : 2)} kWh` : '—';
+      statsEl.innerHTML = `
+        <div class="stat-chip"><span class="stat-k">Avg (${fmtRangeLabel(hours)})</span><span class="stat-v">${fmtKw(st.avgW)}</span></div>
+        <div class="stat-chip"><span class="stat-k">Max</span><span class="stat-v">${fmtKw(st.maxW)}</span></div>
+        <div class="stat-chip"><span class="stat-k">Est. Energy</span><span class="stat-v">${kwh}</span></div>
+        <div class="stat-chip"><span class="stat-k">Active</span><span class="stat-v">${st.activePct}%</span></div>
+      `;
+    } else {
+      statsEl.innerHTML = '';
+    }
+    if (pts.length < 2) {
+      svg.innerHTML = `<text x="${W / 2}" y="${H / 2}" text-anchor="middle" fill="${cLabel}" font-size="12">Collecting circuit history…</text>`;
+      return;
+    }
+    const padL = 44, padR = 12, padT = 14, padB = 22;
+    const plotW = Math.max(60, W - padL - padR), plotH = Math.max(50, H - padT - padB);
+    const minTs = pts[0].ts, maxTs = pts[pts.length - 1].ts, spanTs = Math.max(60_000, maxTs - minTs);
+    const peakW = Math.max(100, ...pts.map((p) => Math.max(p.w || 0, p.maxW || 0)));
+    const useKw = peakW >= 1000, yMax = peakW * 1.15;
+    const xOf = (ts) => padL + ((ts - minTs) / spanTs) * plotW;
+    const yOf = (w) => padT + (1 - Math.max(0, w || 0) / yMax) * plotH;
+    let html = `<defs><linearGradient id="roCircGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${cAccent}" stop-opacity="0.28"/><stop offset="100%" stop-color="${cAccent}" stop-opacity="0.02"/></linearGradient></defs>`;
+    for (const f of [0, 0.5, 1]) {
+      const valW = yMax * f;
+      const y = yOf(valW).toFixed(1);
+      const lbl = f === 0 ? '0' : useKw ? `${(valW / 1000).toFixed(valW >= 10000 ? 0 : 1)}kW` : `${Math.round(valW)}W`;
+      html += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="${cGrid}" stroke-dasharray="2 3"/>`;
+      html += `<text x="${padL - 6}" y="${(Number(y) + 3.5).toFixed(1)}" text-anchor="end" fill="${cLabel}" font-size="10.5">${lbl}</text>`;
+    }
+    let pathD = '';
+    for (let i = 0; i < pts.length; i++) pathD += `${i === 0 ? 'M' : 'L'}${xOf(pts[i].ts).toFixed(1)},${yOf(pts[i].w).toFixed(1)} `;
+    const baseY = yOf(0).toFixed(1);
+    html += `<path d="${pathD} L${xOf(pts[pts.length - 1].ts).toFixed(1)},${baseY} L${xOf(pts[0].ts).toFixed(1)},${baseY} Z" fill="url(#roCircGrad)"/>`;
+    html += `<path d="${pathD}" fill="none" stroke="${cAccent}" stroke-width="2" stroke-linejoin="round"/>`;
+    for (let i = 0; i < 4; i++) {
+      const ts = minTs + (i / 3) * spanTs;
+      html += `<text x="${xOf(ts).toFixed(1)}" y="${H - 5}" text-anchor="${i === 0 ? 'start' : i === 3 ? 'end' : 'middle'}" fill="${cLabel}" font-size="10.5">${fmtShortTime(ts, i === 3, hours)}</text>`;
+    }
+    svg.innerHTML = html;
+  } catch {
+    svg.innerHTML = `<text x="${W / 2}" y="${H / 2}" text-anchor="middle" fill="${cLabel}" font-size="12">Unable to load circuit history.</text>`;
+  }
 }
 
 // ---------------- EVs (Read-Only) ----------------
@@ -756,6 +859,108 @@ function renderEvs(d) {
       `;
     })
     .join('');
+
+  el.querySelectorAll('.circuit-row[data-circuit-id]').forEach((row) => {
+    row.addEventListener('click', () => {
+      openRoCircuitModal(row.dataset.panelId, row.dataset.circuitId);
+    });
+  });
+
+  if (appState.openCircuit && !document.getElementById('ro-circuit-modal').hidden) {
+    const oc = d.circuits.find((x) => x.panelId === appState.openCircuit.panelId && x.id === appState.openCircuit.circuitId);
+    if (oc) renderRoCircuitMetrics(oc);
+  }
+}
+
+function renderRoCircuitMetrics(c) {
+  const peak1hW = Math.max(c.powerW || 0, c.peak1hW || 0);
+  const el = document.getElementById('ro-modal-metrics');
+  if (!el) return;
+  el.innerHTML = `
+    <div class="ev-stat-box"><div class="flow-label">Live Power</div><div class="flow-val" style="font-size:15px;">${fmtKw(c.powerW)}</div></div>
+    <div class="ev-stat-box"><div class="flow-label">1h Max</div><div class="flow-val" style="font-size:15px;">${fmtKw(peak1hW)}</div></div>
+    <div class="ev-stat-box"><div class="flow-label">Current</div><div class="flow-val" style="font-size:15px;">${c.currentA != null ? `${Number(c.currentA).toFixed(1)} A` : '—'}</div></div>
+  `;
+}
+
+async function openRoCircuitModal(panelId, circuitId) {
+  const d = appState.data;
+  const c = d?.circuits?.find((x) => x.panelId === panelId && x.id === circuitId);
+  if (!c) return;
+  const pIdx = d.panels.findIndex((p) => p.id === panelId);
+  const hours = appState.openCircuit?.panelId === panelId && appState.openCircuit?.circuitId === circuitId ? appState.openCircuit.hours : 1;
+  appState.openCircuit = { panelId, circuitId, hours, data: null };
+  document.getElementById('ro-modal-title').textContent = cleanName(c.name);
+  document.getElementById('ro-modal-sub').textContent = `${panelBadge(d.panels[pIdx], pIdx)} · Slot #${c.slotLabel || '—'}${c.breakerRatingA ? ` · ${c.breakerRatingA}A` : ''} · ${fmtPriority(c.priority)}`;
+  renderRoCircuitMetrics(c);
+  document.querySelectorAll('#ro-circuit-range .seg-btn').forEach((b) => b.classList.toggle('active', Number(b.dataset.chours) === hours));
+  document.getElementById('ro-circuit-modal').hidden = false;
+  await loadRoCircuitHistory(panelId, circuitId, hours);
+}
+
+async function loadRoCircuitHistory(panelId, circuitId, hours) {
+  const svg = document.getElementById('ro-circuit-chart');
+  const statsEl = document.getElementById('ro-circuit-stats');
+  if (appState.openCircuit) appState.openCircuit.hours = hours;
+  const cs = getComputedStyle(document.documentElement);
+  const cLabel = cs.getPropertyValue('--text-3').trim();
+  const cGrid = cs.getPropertyValue('--chart-grid').trim();
+  const c = appState.data?.circuits?.find((x) => x.panelId === panelId && x.id === circuitId);
+  const cAccent = c?.isEvCharger ? cs.getPropertyValue('--sky').trim() : cs.getPropertyValue('--amber').trim();
+
+  const W = Math.max(260, Math.round(svg.parentElement?.clientWidth || 340));
+  const H = 165;
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  svg.innerHTML = `<text x="${W / 2}" y="${H / 2}" text-anchor="middle" fill="${cLabel}" font-size="12">Loading history…</text>`;
+
+  try {
+    const res = await roFetch(`/api/readonly/circuits/${encodeURIComponent(panelId)}/${encodeURIComponent(circuitId)}/history?hours=${hours}&maxPoints=200`);
+    if (!appState.openCircuit || appState.openCircuit.panelId !== panelId || appState.openCircuit.circuitId !== circuitId || appState.openCircuit.hours !== hours) return;
+    const pts = res.points || [];
+    const st = res.stats;
+    if (st && st.count > 0) {
+      const kwh = st.spanHours >= 0.05 ? `${st.estKwh.toFixed(st.estKwh >= 10 ? 1 : 2)} kWh` : '—';
+      statsEl.innerHTML = `
+        <div class="stat-chip"><span class="stat-k">Avg (${fmtRangeLabel(hours)})</span><span class="stat-v">${fmtKw(st.avgW)}</span></div>
+        <div class="stat-chip"><span class="stat-k">Max</span><span class="stat-v">${fmtKw(st.maxW)}</span></div>
+        <div class="stat-chip"><span class="stat-k">Est. Energy</span><span class="stat-v">${kwh}</span></div>
+        <div class="stat-chip"><span class="stat-k">Active</span><span class="stat-v">${st.activePct}%</span></div>
+      `;
+    } else {
+      statsEl.innerHTML = '';
+    }
+    if (pts.length < 2) {
+      svg.innerHTML = `<text x="${W / 2}" y="${H / 2}" text-anchor="middle" fill="${cLabel}" font-size="12">Collecting circuit history…</text>`;
+      return;
+    }
+    const padL = 44, padR = 12, padT = 14, padB = 22;
+    const plotW = Math.max(60, W - padL - padR), plotH = Math.max(50, H - padT - padB);
+    const minTs = pts[0].ts, maxTs = pts[pts.length - 1].ts, spanTs = Math.max(60_000, maxTs - minTs);
+    const peakW = Math.max(100, ...pts.map((p) => Math.max(p.w || 0, p.maxW || 0)));
+    const useKw = peakW >= 1000, yMax = peakW * 1.15;
+    const xOf = (ts) => padL + ((ts - minTs) / spanTs) * plotW;
+    const yOf = (w) => padT + (1 - Math.max(0, w || 0) / yMax) * plotH;
+    let html = `<defs><linearGradient id="roCircGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${cAccent}" stop-opacity="0.28"/><stop offset="100%" stop-color="${cAccent}" stop-opacity="0.02"/></linearGradient></defs>`;
+    for (const f of [0, 0.5, 1]) {
+      const valW = yMax * f;
+      const y = yOf(valW).toFixed(1);
+      const lbl = f === 0 ? '0' : useKw ? `${(valW / 1000).toFixed(valW >= 10000 ? 0 : 1)}kW` : `${Math.round(valW)}W`;
+      html += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="${cGrid}" stroke-dasharray="2 3"/>`;
+      html += `<text x="${padL - 6}" y="${(Number(y) + 3.5).toFixed(1)}" text-anchor="end" fill="${cLabel}" font-size="10.5">${lbl}</text>`;
+    }
+    let pathD = '';
+    for (let i = 0; i < pts.length; i++) pathD += `${i === 0 ? 'M' : 'L'}${xOf(pts[i].ts).toFixed(1)},${yOf(pts[i].w).toFixed(1)} `;
+    const baseY = yOf(0).toFixed(1);
+    html += `<path d="${pathD} L${xOf(pts[pts.length - 1].ts).toFixed(1)},${baseY} L${xOf(pts[0].ts).toFixed(1)},${baseY} Z" fill="url(#roCircGrad)"/>`;
+    html += `<path d="${pathD}" fill="none" stroke="${cAccent}" stroke-width="2" stroke-linejoin="round"/>`;
+    for (let i = 0; i < 4; i++) {
+      const ts = minTs + (i / 3) * spanTs;
+      html += `<text x="${xOf(ts).toFixed(1)}" y="${H - 5}" text-anchor="${i === 0 ? 'start' : i === 3 ? 'end' : 'middle'}" fill="${cLabel}" font-size="10.5">${fmtShortTime(ts, i === 3, hours)}</text>`;
+    }
+    svg.innerHTML = html;
+  } catch {
+    svg.innerHTML = `<text x="${W / 2}" y="${H / 2}" text-anchor="middle" fill="${cLabel}" font-size="12">Unable to load circuit history.</text>`;
+  }
 }
 
 // ---------------- Trends ----------------
@@ -979,6 +1184,26 @@ function initEvents() {
       appState.circuitFilter = chip.dataset.filter;
       if (appState.circuitSort === 'power' && appState.data) snapshotCircuitPowerOrder(appState.data);
       if (appState.data) renderCircuits(appState.data);
+    });
+  });
+
+  document.getElementById('btn-ro-modal-close')?.addEventListener('click', () => {
+    document.getElementById('ro-circuit-modal').hidden = true;
+    appState.openCircuit = null;
+  });
+  document.getElementById('ro-circuit-modal')?.addEventListener('click', (e) => {
+    if (e.target.id === 'ro-circuit-modal') {
+      document.getElementById('ro-circuit-modal').hidden = true;
+      appState.openCircuit = null;
+    }
+  });
+  document.querySelectorAll('#ro-circuit-range .seg-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!appState.openCircuit) return;
+      const h = Number(btn.dataset.chours) || 1;
+      document.querySelectorAll('#ro-circuit-range .seg-btn').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      loadRoCircuitHistory(appState.openCircuit.panelId, appState.openCircuit.circuitId, h);
     });
   });
 

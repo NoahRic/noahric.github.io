@@ -18,7 +18,7 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="./styles.css?v=4" />
+  <link rel="stylesheet" href="./styles.css?v=5" />
 </head>
 <body>
   <!-- Invite Gate (shown when no valid invite token is stored) -->
@@ -290,6 +290,32 @@
     </nav>
   </div>
 
-  <script type="module" src="./app.js?v=4"></script>
+  <!-- Read-Only Circuit Detail Modal -->
+  <div class="modal-backdrop" id="ro-circuit-modal" hidden>
+    <div class="modal-sheet">
+      <div class="modal-head">
+        <div style="min-width:0;">
+          <h3 id="ro-modal-title" style="margin:0;font-size:17px;">Circuit</h3>
+          <div class="section-hint" id="ro-modal-sub"></div>
+        </div>
+        <button type="button" class="icon-btn" id="btn-ro-modal-close" aria-label="Close">✕</button>
+      </div>
+      <div class="ev-metrics-row" id="ro-modal-metrics" style="margin-top:0;margin-bottom:12px;"></div>
+      <div class="section-head" style="margin-bottom:8px;">
+        <div class="eyebrow">USAGE HISTORY</div>
+        <div class="segmented" id="ro-circuit-range">
+          <button type="button" class="seg-btn active" data-chours="1">1h</button>
+          <button type="button" class="seg-btn" data-chours="6">6h</button>
+          <button type="button" class="seg-btn" data-chours="24">24h</button>
+          <button type="button" class="seg-btn" data-chours="168">7d</button>
+          <button type="button" class="seg-btn" data-chours="720">30d</button>
+        </div>
+      </div>
+      <div class="stats-bar" id="ro-circuit-stats"></div>
+      <div class="chart-wrap"><svg id="ro-circuit-chart" aria-label="Circuit usage history"></svg></div>
+    </div>
+  </div>
+
+  <script type="module" src="./app.js?v=5"></script>
 </body>
 </html>
